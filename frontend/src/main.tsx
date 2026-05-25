@@ -32,11 +32,10 @@ import {
   OverlayToaster,
   Section,
   SectionCard,
-  Tag,
-  TextArea
+  Tag
 } from "@blueprintjs/core";
 
-import frcDesignBook from "/frc-design-book.svg";
+import nomadLogo from "/nomad-logo.svg";
 
 type ElementType = "ASSEMBLY" | "PARTSTUDIO";
 type TargetType = "assembly" | "partstudio";
@@ -178,8 +177,7 @@ function App() {
   const [vendorFilters, setVendorFilters] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | undefined>();
   const [selectedPart, setSelectedPart] = useState<InventoryPart | undefined>();
-  const [targetType, setTargetType] = useState<TargetType>(getDefaultTargetType());
-  const [favorites, setFavorites] = useState<string[]>(loadFavorites);
+  const [targetType] = useState<TargetType>(getDefaultTargetType());
   const [importOpen, setImportOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [csvText, setCsvText] = useState("");
@@ -195,49 +193,33 @@ function App() {
 
   const filteredParts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return state.inventory.filter((part) => {
-      if (selectedCategory && part.category !== selectedCategory) return false;
-      if (vendorFilters.length && !vendorFilters.includes(part.vendor)) return false;
-      if (!query) return true;
-      return [
-        part.name,
-        part.category,
-        part.subcategory,
-        part.sku,
-        part.partNumber,
-        part.description,
-        part.vendor,
-        ...(part.tags || [])
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(query);
-    });
+    return state.inventory
+      .filter((part) => {
+        if (selectedCategory && part.category !== selectedCategory) return false;
+        if (vendorFilters.length && !vendorFilters.includes(part.vendor)) return false;
+        if (!query) return true;
+        return [
+          part.name,
+          part.category,
+          part.subcategory,
+          part.sku,
+          part.partNumber,
+          part.description,
+          part.vendor,
+          ...(part.tags || [])
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(query);
+      })
+      .sort(comparePartAvailability);
   }, [state.inventory, searchQuery, selectedCategory, vendorFilters]);
-
-  const favoriteParts = useMemo(
-    () =>
-      favorites
-        .map((id) => state.inventory.find((part) => part.id === id))
-        .filter((part): part is InventoryPart => Boolean(part)),
-    [favorites, state.inventory]
-  );
 
   useEffect(() => {
     loadState().then(setState).catch(showError);
     sendOnshapeInit(context);
   }, [context]);
-
-  useEffect(() => {
-    localStorage.setItem("6995lib-favorites", JSON.stringify(favorites));
-  }, [favorites]);
-
-  const toggleFavorite = (partId: string) => {
-    setFavorites((current) =>
-      current.includes(partId) ? current.filter((id) => id !== partId) : [partId, ...current]
-    );
-  };
 
   const currentTitle = searchQuery
     ? "Search Results"
@@ -255,8 +237,6 @@ function App() {
         vendorFilters={vendorFilters}
         setImportOpen={setImportOpen}
         setOrdersOpen={setOrdersOpen}
-        targetType={targetType}
-        setTargetType={setTargetType}
       />
       <Collapse isOpen={showVendorFilters} className="vendor-filter-collapse">
         <VendorFilters
@@ -266,22 +246,6 @@ function App() {
         />
       </Collapse>
       <main className="app-content app-dark-background">
-        <ListContainer icon={<HeartIcon />} title="Favorites" isOpen>
-          {favoriteParts.length ? (
-            favoriteParts.map((part) => (
-              <ElementCard
-                key={part.id}
-                part={part}
-                isFavorite
-                onFavorite={toggleFavorite}
-                onOpen={setSelectedPart}
-              />
-            ))
-          ) : (
-            <ZeroState title="No favorites yet" />
-          )}
-        </ListContainer>
-
         <ListContainer
           icon={<Icon icon={searchQuery ? "search" : "manual"} className={searchQuery ? undefined : "frc-design-green"} />}
           title={currentTitle}
@@ -303,8 +267,6 @@ function App() {
           {searchQuery || selectedCategory ? (
             <ElementList
               parts={filteredParts}
-              favorites={favorites}
-              onFavorite={toggleFavorite}
               onOpen={setSelectedPart}
             />
           ) : (
@@ -336,8 +298,6 @@ function App() {
         part={selectedPart}
         targetType={targetType}
         context={context}
-        isFavorite={selectedPart ? favorites.includes(selectedPart.id) : false}
-        onFavorite={toggleFavorite}
         onClose={() => setSelectedPart(undefined)}
         onState={setState}
       />
@@ -346,7 +306,6 @@ function App() {
         isOpen={importOpen}
         csvText={csvText}
         sheetUrl={sheetUrl || state.settings.teamSheetUrl || state.settings.sheetUrl}
-        teamSheetTabs={state.settings.teamSheetTabs}
         isBusy={isBusy}
         setCsvText={setCsvText}
         setSheetUrl={setSheetUrl}
@@ -373,15 +332,11 @@ function AppNavbar(props: {
   vendorFilters: string[];
   setImportOpen: (open: boolean) => void;
   setOrdersOpen: (open: boolean) => void;
-  targetType: TargetType;
-  setTargetType: (target: TargetType) => void;
 }) {
   return (
     <Navbar className="app-navbar">
       <NavbarGroup>
-        <a href="https://frcdesign.org" target="_blank" rel="noreferrer">
-          <img src={frcDesignBook} alt="FRCDesign.org" className="frc-design-icon" />
-        </a>
+        <img src={nomadLogo} alt="Nomad Team 6995" className="frc-design-icon" />
         <NavbarDivider />
         <ControlGroup>
           <Button
@@ -412,15 +367,6 @@ function AppNavbar(props: {
         </ControlGroup>
       </NavbarGroup>
       <NavbarGroup align={Alignment.RIGHT}>
-        <Button
-          text={props.targetType === "assembly" ? "Assembly" : "Part Studio"}
-          icon={props.targetType === "assembly" ? "cube" : "layers"}
-          aria-label="Toggle insert target"
-          variant={ButtonVariant.MINIMAL}
-          onClick={() =>
-            props.setTargetType(props.targetType === "assembly" ? "partstudio" : "assembly")
-          }
-        />
         <Button
           icon="shopping-cart"
           aria-label="Need to order"
@@ -484,7 +430,7 @@ function ListContainer(props: {
       title={props.title}
       onClick={() => setIsOpen(!isOpen)}
       rightElement={
-        <div className="section-right">
+        <div className="section-right" onClick={(event) => event.stopPropagation()}>
           {props.rightElement}
           <Icon icon={isOpen ? "chevron-up" : "chevron-down"} className={Classes.TEXT_MUTED} />
         </div>
@@ -518,7 +464,11 @@ function CategoryList(props: {
         >
           <CardTitle
             title={category.category}
-            subtitle={`${category.count} parts | ${category.stock} on hand`}
+            subtitle={
+              category.stock || category.out
+                ? `${category.count} parts | ${category.stock} on hand`
+                : `${category.count} parts`
+            }
             icon={<CategoryThumb category={category} />}
           />
           <div className="item-card-right-content">
@@ -533,8 +483,6 @@ function CategoryList(props: {
 
 function ElementList(props: {
   parts: InventoryPart[];
-  favorites: string[];
-  onFavorite: (partId: string) => void;
   onOpen: (part: InventoryPart) => void;
 }) {
   if (!props.parts.length) {
@@ -547,8 +495,6 @@ function ElementList(props: {
         <ElementCard
           key={part.id}
           part={part}
-          isFavorite={props.favorites.includes(part.id)}
-          onFavorite={props.onFavorite}
           onOpen={props.onOpen}
         />
       ))}
@@ -558,11 +504,10 @@ function ElementList(props: {
 
 function ElementCard(props: {
   part: InventoryPart;
-  isFavorite: boolean;
-  onFavorite: (partId: string) => void;
   onOpen: (part: InventoryPart) => void;
 }) {
-  const isOut = props.part.stock <= 0;
+  const stockTracked = isStockTracked(props.part);
+  const isOut = stockTracked && props.part.stock <= 0;
 
   return (
     <Card
@@ -576,17 +521,7 @@ function ElementCard(props: {
         icon={<PartThumb part={props.part} />}
       />
       <div className="item-card-right-content">
-        <StockTag stock={props.part.stock} />
-        <Button
-          icon={props.isFavorite ? "heart" : "heart-broken"}
-          aria-label={props.isFavorite ? "Remove favorite" : "Add favorite"}
-          intent={props.isFavorite ? Intent.DANGER : Intent.NONE}
-          variant={ButtonVariant.MINIMAL}
-          onClick={(event) => {
-            event.stopPropagation();
-            props.onFavorite(props.part.id);
-          }}
-        />
+        <StockTag part={props.part} />
         <Button
           icon="more"
           aria-label="More actions"
@@ -632,16 +567,17 @@ function CategoryIcon({ title }: { title: string }) {
   return <div className="category-icon">{(title || "?").slice(0, 1).toUpperCase()}</div>;
 }
 
-function StockTag({ stock }: { stock: number }) {
+function StockTag({ part }: { part: InventoryPart }) {
+  if (!isStockTracked(part)) {
+    return <Tag minimal>untracked</Tag>;
+  }
+
+  const stock = Number(part.stock || 0);
   return (
     <Tag intent={stock > 0 ? Intent.SUCCESS : Intent.DANGER} minimal={stock > 0}>
       {stock} in stock
     </Tag>
   );
-}
-
-function HeartIcon() {
-  return <Icon icon="heart" intent={Intent.DANGER} />;
 }
 
 function ZeroState(props: { title: string; actionText?: string }) {
@@ -657,8 +593,6 @@ function InsertDialog(props: {
   part?: InventoryPart;
   targetType: TargetType;
   context: OnshapeContext;
-  isFavorite: boolean;
-  onFavorite: (partId: string) => void;
   onClose: () => void;
   onState: (state: ServerState) => void;
 }) {
@@ -668,7 +602,8 @@ function InsertDialog(props: {
   if (!part) return null;
 
   const targetLabel = props.targetType === "assembly" ? "Insert" : "Derive";
-  const actionText = part.stock <= 0 ? `${targetLabel} + Order` : targetLabel;
+  const stockTracked = isStockTracked(part);
+  const actionText = stockTracked && part.stock <= 0 ? `${targetLabel} + Order` : targetLabel;
 
   async function handleInsert() {
     if (!part) return;
@@ -712,13 +647,13 @@ function InsertDialog(props: {
           <span className={Classes.TEXT_MUTED}>Part #</span>
           <span>{part.partNumber || part.sku || "None"}</span>
           <span className={Classes.TEXT_MUTED}>Stock</span>
-          <StockTag stock={part.stock} />
+          <StockTag part={part} />
         </div>
         {part.description && <p className="insert-description">{part.description}</p>}
         {part.vendorUrl && (
           <Button
             icon="share"
-            text="Open vendor"
+            text="Open part page"
             variant={ButtonVariant.MINIMAL}
             onClick={() => window.open(part.vendorUrl, "_blank", "noopener,noreferrer")}
           />
@@ -745,15 +680,7 @@ function InsertDialog(props: {
             />
           </div>
         }
-      >
-        <Button
-          icon={props.isFavorite ? "heart" : "heart-broken"}
-          text={props.isFavorite ? "Favorite" : "Favorite"}
-          variant={ButtonVariant.MINIMAL}
-          intent={props.isFavorite ? Intent.DANGER : Intent.NONE}
-          onClick={() => props.onFavorite(part.id)}
-        />
-      </DialogFooter>
+      />
     </Dialog>
   );
 }
@@ -762,7 +689,6 @@ function ImportDialog(props: {
   isOpen: boolean;
   csvText: string;
   sheetUrl: string;
-  teamSheetTabs: { name: string; gid: string; count: number }[];
   isBusy: boolean;
   setCsvText: (text: string) => void;
   setSheetUrl: (url: string) => void;
@@ -770,63 +696,6 @@ function ImportDialog(props: {
   onClose: () => void;
   onState: (state: ServerState) => void;
 }) {
-  const [catalogUrl, setCatalogUrl] = useState("");
-  const [catalogJson, setCatalogJson] = useState("");
-  const [teamSheetTabs, setTeamSheetTabs] = useState("");
-
-  useEffect(() => {
-    if (!props.isOpen || teamSheetTabs || !props.teamSheetTabs.length) return;
-    setTeamSheetTabs(props.teamSheetTabs.map((tab) => `${tab.name}=${tab.gid}`).join("\n"));
-  }, [props.isOpen, props.teamSheetTabs, teamSheetTabs]);
-
-  async function syncCatalog() {
-    props.setIsBusy(true);
-    try {
-      const response = await apiPost<{ count: number; state: ServerState }>("/api/catalog/frcdesignlib/sync", {
-        url: catalogUrl.trim()
-      });
-      props.onState(response.state);
-      showToast(`Synced ${response.count} FRCDesignLib parts.`, Intent.SUCCESS);
-    } catch (error) {
-      showError(error);
-    } finally {
-      props.setIsBusy(false);
-    }
-  }
-
-  async function importCatalogJson() {
-    if (!catalogJson.trim()) {
-      showToast("Paste FRCDesignLib JSON first.", Intent.WARNING);
-      return;
-    }
-
-    props.setIsBusy(true);
-    try {
-      const payload = JSON.parse(catalogJson);
-      const response = await apiPost<{ count: number; state: ServerState }>("/api/catalog/frcdesignlib", payload);
-      props.onState(response.state);
-      setCatalogJson("");
-      showToast(`Imported ${response.count} FRCDesignLib parts.`, Intent.SUCCESS);
-    } catch (error) {
-      showError(error);
-    } finally {
-      props.setIsBusy(false);
-    }
-  }
-
-  async function loadCatalogCache() {
-    props.setIsBusy(true);
-    try {
-      const response = await apiPost<{ count: number; state: ServerState }>("/api/catalog/load-cache", {});
-      props.onState(response.state);
-      showToast(`Loaded ${response.count} cached FRCDesignLib parts.`, Intent.SUCCESS);
-    } catch (error) {
-      showError(error);
-    } finally {
-      props.setIsBusy(false);
-    }
-  }
-
   async function syncTeamSheet() {
     if (!props.sheetUrl.trim()) {
       showToast("Paste the team Google Sheet URL first.", Intent.WARNING);
@@ -837,39 +706,16 @@ function ImportDialog(props: {
     try {
       const response = await apiPost<{ count: number; tabs: { name: string; gid: string; count: number }[]; state: ServerState }>("/api/team-sheet/sync", {
         url: props.sheetUrl.trim(),
-        tabs: teamSheetTabs,
         mode: "team-source"
       });
       props.onState(response.state);
-      setTeamSheetTabs(response.tabs.map((tab) => `${tab.name}=${tab.gid}`).join("\n"));
-      showToast(`Synced ${response.count} team inventory rows.`, Intent.SUCCESS);
+      const tabText = response.tabs.length > 1 ? ` across ${response.tabs.length} tabs` : "";
+      showToast(`Synced ${response.count} team inventory rows${tabText}.`, Intent.SUCCESS);
     } catch (error) {
       showError(error);
     } finally {
       props.setIsBusy(false);
     }
-  }
-
-  async function fetchSheet() {
-    if (!props.sheetUrl.trim()) {
-      showToast("Paste a published CSV URL first.", Intent.WARNING);
-      return;
-    }
-    props.setIsBusy(true);
-    try {
-      const response = await apiPost<{ csvText: string }>("/api/sheet", { url: props.sheetUrl.trim() });
-      props.setCsvText(response.csvText);
-      showToast("Sheet fetched. Review and import when ready.", Intent.SUCCESS);
-    } catch (error) {
-      showError(error);
-    } finally {
-      props.setIsBusy(false);
-    }
-  }
-
-  async function loadSample() {
-    const response = await fetch("/sample-inventory.csv");
-    props.setCsvText(await response.text());
   }
 
   async function importCsv() {
@@ -883,7 +729,7 @@ function ImportDialog(props: {
       const response = await apiPost<{ state: ServerState }>("/api/inventory", {
         inventory,
         mode: "overlay",
-        sourceName: props.sheetUrl ? "Google Sheet" : "CSV import",
+        sourceName: "CSV import",
         sheetUrl: props.sheetUrl
       });
       props.onState(response.state);
@@ -899,85 +745,40 @@ function ImportDialog(props: {
   return (
     <Dialog isOpen={props.isOpen} title="6995Lib Inventory" onClose={props.onClose} className="settings-menu">
       <DialogBody>
-        <FormGroup label="FRCDesignLib catalog URL">
-          <ControlGroup fill>
-            <InputGroup
-              fill
-              value={catalogUrl}
-              onValueChange={setCatalogUrl}
-              placeholder="https://.../api/library/frc-design-lib"
-            />
-            <Button text="Sync" icon="cloud-download" loading={props.isBusy} onClick={syncCatalog} />
-            <Button text="Cache" icon="database" loading={props.isBusy} onClick={loadCatalogCache} />
-          </ControlGroup>
-        </FormGroup>
-        <FormGroup label="FRCDesignLib JSON">
-          <input
-            type="file"
-            accept=".json,application/json"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              file.text().then(setCatalogJson);
-            }}
-          />
-          <TextArea
-            fill
-            className="catalog-preview"
-            value={catalogJson}
-            onChange={(event) => setCatalogJson(event.target.value)}
-            placeholder='{"documentOrder":[],"documents":{},"elements":{}}'
-          />
-        </FormGroup>
         <FormGroup label="Team Google Sheet">
           <ControlGroup fill>
             <InputGroup
               fill
               value={props.sheetUrl}
               onValueChange={props.setSheetUrl}
-              placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=..."
+              placeholder="https://docs.google.com/spreadsheets/d/..."
             />
-            <Button text="Sync team sheet" icon="refresh" loading={props.isBusy} onClick={syncTeamSheet} />
-            <Button text="Fetch" loading={props.isBusy} onClick={fetchSheet} />
+            <Button text="Sync" icon="refresh" loading={props.isBusy} onClick={syncTeamSheet} />
           </ControlGroup>
         </FormGroup>
-        <FormGroup label="Sheet tabs">
-          <TextArea
-            fill
-            className="catalog-preview"
-            value={teamSheetTabs}
-            onChange={(event) => setTeamSheetTabs(event.target.value)}
-            placeholder={"Wheels=1070467390\nBelts=123456789"}
-          />
-        </FormGroup>
-        <FormGroup label="CSV file">
+        <FormGroup label="CSV upload">
           <input
             type="file"
             accept=".csv,text/csv"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
-              file.text().then(props.setCsvText);
+              file.text().then((text) => {
+                props.setCsvText(text);
+                showToast(`${file.name} loaded.`, Intent.SUCCESS);
+              });
             }}
           />
-        </FormGroup>
-        <FormGroup label="CSV preview">
-          <TextArea
-            fill
-            className="csv-preview"
-            value={props.csvText}
-            onChange={(event) => props.setCsvText(event.target.value)}
-            placeholder="id,name,category,stock,vendorUrl,onshapeDocumentId,onshapeVersionId,onshapeElementId,onshapePartId"
-          />
+          {props.csvText && (
+            <div className={Classes.TEXT_MUTED}>
+              {Math.max(0, parseCsv(props.csvText).filter((row) => row.some((cell) => cell.trim())).length - 1)} rows ready
+            </div>
+          )}
         </FormGroup>
       </DialogBody>
       <DialogFooter
         actions={
-          <>
-            <Button text="Load sample" icon="document-open" onClick={loadSample} />
-            <Button text="Import catalog" icon="manual" loading={props.isBusy} onClick={importCatalogJson} />
-            <Button text="Import" icon="import" intent={Intent.SUCCESS} loading={props.isBusy} onClick={importCsv} />
-          </>
+          <Button text="Import CSV" icon="import" intent={Intent.SUCCESS} loading={props.isBusy} disabled={!props.csvText.trim()} onClick={importCsv} />
         }
       />
     </Dialog>
@@ -1015,7 +816,7 @@ function OrdersDialog(props: {
                 {order.vendorUrl && (
                   <MenuItem
                     icon="share"
-                    text="Open vendor"
+                    text="Open part page"
                     onClick={() => window.open(order.vendorUrl, "_blank", "noopener,noreferrer")}
                   />
                 )}
@@ -1062,12 +863,33 @@ function categoryStats(parts: InventoryPart[]): CategoryStats[] {
     const category = part.category || "Uncategorized";
     const current = stats.get(category) ?? { category, count: 0, stock: 0, out: 0, thumbnailUrl: "" };
     current.count += 1;
-    current.stock += Number(part.stock || 0);
-    if (Number(part.stock || 0) <= 0) current.out += 1;
+    if (isStockTracked(part)) {
+      current.stock += Number(part.stock || 0);
+      if (Number(part.stock || 0) <= 0) current.out += 1;
+    }
     if (!current.thumbnailUrl) current.thumbnailUrl = part.categoryThumbnailUrl || part.thumbnailUrl || "";
     stats.set(category, current);
   }
   return [...stats.values()].sort((a, b) => a.category.localeCompare(b.category));
+}
+
+function isStockTracked(part: InventoryPart) {
+  const text = [part.category, part.sourceDocumentName, part.name, part.tags?.join(" ")]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return !text.includes("krayoncad") && !text.includes("krayon cad");
+}
+
+function availabilityRank(part: InventoryPart) {
+  if (!isStockTracked(part)) return 1;
+  return Number(part.stock || 0) > 0 ? 0 : 2;
+}
+
+function comparePartAvailability(a: InventoryPart, b: InventoryPart) {
+  const rankDifference = availabilityRank(a) - availabilityRank(b);
+  if (rankDifference !== 0) return rankDifference;
+  return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
 }
 
 function getDefaultTargetType(): TargetType {
@@ -1099,15 +921,6 @@ function sendOnshapeInit(context: OnshapeContext) {
     },
     "*"
   );
-}
-
-function loadFavorites(): string[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem("6995lib-favorites") || "[]");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 }
 
 async function loadState(): Promise<ServerState> {
@@ -1168,10 +981,11 @@ function normalizeCsvPart(row: Record<string, string>, index: number): Partial<I
   const name = getDirectCsvName(row) || inferCsvName(row, index);
   const partNumber = get("partNumber");
   const sku = get("sku");
+  const category = row.category?.trim() || row.group?.trim() || get("category") || "Uncategorized";
   return {
     id: get("id") || slugify(partNumber || sku || name || `part-${index + 1}`),
     name: name || partNumber || sku,
-    category: get("category") || "Uncategorized",
+    category,
     subcategory: get("subcategory"),
     sku,
     partNumber,
@@ -1225,7 +1039,6 @@ const genericNameSkipHeaders = new Set([
   "info",
   "comments",
   "category",
-  "type",
   "group",
   "tags",
   "keywords"
@@ -1308,8 +1121,19 @@ function exportOrders(orders: OrderItem[]) {
     showToast("Order list is empty.", Intent.WARNING);
     return;
   }
-  const headers = ["name", "needed", "vendor", "vendorUrl", "partNumber", "sku", "category"];
-  const rows = [headers, ...orders.map((order) => headers.map((key) => String(order[key as keyof OrderItem] || "")))];
+  const headers = ["name", "needed", "vendor", "purchaseUrl", "partNumber", "sku", "category"];
+  const rows = [
+    headers,
+    ...orders.map((order) => [
+      order.name,
+      String(order.needed || ""),
+      order.vendor,
+      order.vendorUrl,
+      order.partNumber,
+      order.sku,
+      order.category
+    ])
+  ];
   const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\n");
   const blob = new Blob([csv], { type: "text/csv" });
   const url = URL.createObjectURL(blob);

@@ -4,8 +4,8 @@ Inventory-aware Onshape parts library for Team 6995, built on the same visual an
 
 It behaves like a team-local FRCDesignLib-style inserter:
 
-- Load the complete FRCDesignLib catalog JSON, including official part thumbnails.
-- Import inventory from a CSV file or a published Google Sheets CSV URL.
+- Load the complete FRCDesignLib catalog, including official part thumbnails and configured/hidden library rows.
+- Import inventory from a CSV file or a shared Google Sheet.
 - Browse by category, search, and insert parts from an Onshape side panel.
 - Parts with `stock = 0` render faded grey.
 - In-stock inserts subtract 1 from the shared counter.
@@ -28,7 +28,7 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 The frontend mirrors FRCDesignApp's core panel pattern:
 
 - Blueprint navbar with the green FRCDesign book icon, search, filters, settings, and insert target.
-- Collapsible `Favorites`, library/category, and `Need To Order` sections.
+- Collapsible library/category and `Need To Order` sections.
 - FRCDesign-style document/category cards and element cards.
 - Insert/derive dialog with preview, configuration-ready controls, favorite button, and assembly fasten toggle.
 
@@ -38,11 +38,7 @@ The backend remains a lightweight Node service instead of FRCDesignApp's Flask +
 
 The FRCDesignApp GitHub repo contains the app code. The live catalog data and image URLs come from FRCDesignApp's library API and Firestore storage, so the full part list is loaded separately.
 
-In the settings dialog, use one of these catalog options:
-
-- **Sync**: fetch a FRCDesignApp `/api/library/frc-design-lib` JSON URL.
-- **Import catalog**: paste or upload a saved `LibraryOut` JSON payload from FRCDesignApp.
-- **Cache**: reload the last synced catalog from `data/frcdesignlib-catalog.json`.
+The user-facing settings dialog only needs the team Google Sheet link and CSV upload. Catalog sync remains an API/server concern so the side panel stays simple.
 
 The catalog import stores every official part with its thumbnail, source Onshape IDs, category, vendor, and default stock `0`. Your team CSV or Google Sheet is then overlaid onto that catalog, matching rows by `id`, `partNumber`, `sku`, or `name`, so the sheet only needs to list parts your team owns.
 
@@ -64,24 +60,16 @@ npm run dev
 
 ## Shared Team Inventory Sheet
 
-All users must open the same hosted 6995Lib server URL for stock counts to be shared. If one person runs a local server and another person runs a different local server, they will have different inventory state. The current ngrok URL works as a shared server while this machine and tunnel stay running; for season use, deploy the same app to one persistent host.
+All users must open the same hosted 6995Lib server URL for stock counts to be shared. If one person runs a local server and another person runs a different local server, they will have different inventory state. For season use, deploy the same app to one persistent host such as Railway.
 
-The settings dialog has a **Team Google Sheet** sync path. Paste the team sheet URL, then list each inventory tab as `Category=gid`:
-
-```text
-Wheels=1070467390
-Belts=...
-Motors=...
-```
-
-The sync endpoint reads each tab as CSV, overlays counts onto the FRCDesignLib catalog, and stores the shared result in `data/state.json`. It accepts flexible tab headers such as `Count`, `Vendor`, `Link`, and descriptive columns like `Wheel Type`, `OD`, `BORE`, and `DUROMETER`.
+The settings dialog has a **Team Google Sheet** sync path. Paste the sheet URL and press Sync; the server discovers public tabs automatically, reads each tab as CSV, overlays counts onto the FRCDesignLib catalog, and stores the shared result in `data/state.json`. It accepts flexible tab headers such as `Count`, `Vendor`, `Link`, and descriptive columns like `Wheel Type`, `OD`, `BORE`, and `DUROMETER`.
 
 Direct API sync example:
 
 ```bash
 curl -s -X POST http://127.0.0.1:3000/api/team-sheet/sync \
   -H "Content-Type: application/json" \
-  --data '{"url":"https://docs.google.com/spreadsheets/d/1mo9tM3eOdrzmg7zfGKR338vVqsFaYFnu5NnLvCsaI0M/edit?gid=1070467390#gid=1070467390","tabs":"Wheels=1070467390"}'
+  --data '{"url":"https://docs.google.com/spreadsheets/d/1mo9tM3eOdrzmg7zfGKR338vVqsFaYFnu5NnLvCsaI0M/edit?gid=1070467390#gid=1070467390"}'
 ```
 
 Sheet sync is read-only. Inserts decrement the shared server state immediately. To write decrements back into Google Sheets too, add a small Google Apps Script or service-account writeback later.

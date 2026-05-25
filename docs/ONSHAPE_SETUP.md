@@ -8,7 +8,7 @@ For testing:
 npm run dev
 ```
 
-Onshape must iframe an HTTPS URL, so expose the local server with a tunnel:
+Onshape must iframe an HTTPS URL, so expose the local server with a tunnel or deploy it to a host such as Railway:
 
 ```bash
 ngrok http 3000
@@ -73,20 +73,12 @@ Use a version or microversion for library parts so robot designs do not change u
 
 Team-wide counts are shared by the 6995Lib server. Everyone must use the same hosted app URL, and that one server stores `data/state.json`.
 
-To sync the team Google Sheet, use the settings dialog or the API:
+To sync the team Google Sheet, use the settings dialog or the API. Paste the sheet URL only; the server discovers public tabs automatically:
 
 ```bash
 curl -s -X POST http://127.0.0.1:3000/api/team-sheet/sync \
   -H "Content-Type: application/json" \
-  --data '{"url":"https://docs.google.com/spreadsheets/d/1mo9tM3eOdrzmg7zfGKR338vVqsFaYFnu5NnLvCsaI0M/edit?gid=1070467390#gid=1070467390","tabs":"Wheels=1070467390"}'
-```
-
-Add more sheet tabs as one line per tab:
-
-```text
-Wheels=1070467390
-Belts=...
-Motors=...
+  --data '{"url":"https://docs.google.com/spreadsheets/d/1mo9tM3eOdrzmg7zfGKR338vVqsFaYFnu5NnLvCsaI0M/edit?gid=1070467390#gid=1070467390"}'
 ```
 
 The app reads Google Sheets as CSV. Inserts update the shared server state immediately; they do not write back into Google Sheets unless a separate Apps Script or Sheets API writeback is added.

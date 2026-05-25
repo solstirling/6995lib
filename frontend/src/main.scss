@@ -4,7 +4,7 @@
   user-select: none;
 }
 
-$frc-design-green: #4cae4f;
+$frc-design-green: #8ac31f;
 
 .frc-design-green {
   color: $frc-design-green;
@@ -26,11 +26,10 @@ $frc-design-green: #4cae4f;
   flex: 0 0 auto;
 
   .frc-design-icon {
-    background-color: $frc-design-green;
-    height: 32px;
-    width: 32px;
-    padding: 4px;
-    border-radius: 10%;
+    height: 36px;
+    width: 36px;
+    object-fit: cover;
+    border-radius: 6px;
   }
 }
 
@@ -196,20 +195,7 @@ $frc-design-green: #4cae4f;
 
 .settings-menu {
   width: 90%;
-  max-width: 720px;
-}
-
-.csv-preview {
-  min-height: 220px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-}
-
-.catalog-preview {
-  margin-top: 8px;
-  min-height: 96px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  max-width: 520px;
 }
 
 @media (max-width: 620px) {

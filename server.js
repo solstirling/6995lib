@@ -156,6 +156,48 @@ function cleanUrl(value) {
   return /^(https?:\/\/|mailto:)/i.test(text) ? text : "";
 }
 
+function isVendorHomeUrl(url) {
+  const cleaned = cleanUrl(url);
+  if (!cleaned) return false;
+  try {
+    const parsed = new URL(cleaned);
+    const pathName = parsed.pathname.replace(/\/+$/, "");
+    return pathName === "" || pathName === "/";
+  } catch {
+    return false;
+  }
+}
+
+function purchaseQuery(part) {
+  return cleanString(part.partNumber || part.sku || part.name);
+}
+
+function vendorSearchUrl(vendor, part = {}) {
+  const query = purchaseQuery(part);
+  if (!query) return "";
+  const encoded = encodeURIComponent(query);
+  const normalizedVendor = cleanString(vendor).toLowerCase();
+
+  if (normalizedVendor.includes("andymark")) return `https://www.andymark.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("last anvil")) return `https://www.lastanvil.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("mcmaster")) return part.partNumber ? `https://www.mcmaster.com/${encodeURIComponent(part.partNumber)}` : `https://www.mcmaster.com/${encoded}`;
+  if (normalizedVendor.includes("redux")) return `https://www.reduxrobotics.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("rev")) return `https://www.revrobotics.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("swerve")) return `https://www.swervedrivespecialties.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("swyft")) return `https://www.swyftrobotics.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("thrifty")) return `https://www.thethriftybot.com/search?q=${encoded}`;
+  if (normalizedVendor.includes("vex")) return `https://www.vexrobotics.com/catalogsearch/result/?q=${encoded}`;
+  if (normalizedVendor.includes("west coast")) return `https://wcproducts.com/search?q=${encoded}`;
+
+  return "";
+}
+
+function bestPurchaseUrl(part) {
+  const directUrl = cleanUrl(part.vendorUrl || part.purchaseUrl);
+  if (directUrl && !isVendorHomeUrl(directUrl)) return directUrl;
+  return vendorSearchUrl(part.vendor, part) || directUrl;
+}
+
 function normalizePart(input, index = 0) {
   const name = cleanString(input.name || input.title || input.part || input.item);
   const partNumber = cleanString(input.partNumber || input.part_number || input.partNo);
@@ -176,7 +218,7 @@ function normalizePart(input, index = 0) {
     unit: cleanString(input.unit) || "ea",
     minimumStock: Math.max(0, Math.floor(toNumber(input.minimumStock ?? input.minStock ?? input.reorderPoint, 0))),
     vendor: cleanString(input.vendor),
-    vendorUrl: cleanUrl(input.vendorUrl || input.vendorURL || input.vendor_link || input.link),
+    vendorUrl: cleanUrl(input.purchaseUrl || input.vendorUrl || input.vendorURL || input.vendor_link || input.link),
     categoryThumbnailUrl: cleanString(input.categoryThumbnailUrl || input.documentThumbnailUrl),
     thumbnailUrl: cleanString(
       input.thumbnailUrl ||
@@ -222,6 +264,14 @@ function partMatchKeys(part) {
   ]
     .map(normalizedKey)
     .filter(Boolean);
+}
+
+function isStockExempt(part) {
+  const text = [part.category, part.sourceDocumentName, part.name, part.tags?.join(" ")]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return text.includes("krayoncad") || text.includes("krayon cad");
 }
 
 function buildPartIndex(parts) {
@@ -333,7 +383,6 @@ const GENERIC_NAME_SKIP_HEADERS = new Set([
   "info",
   "comments",
   "category",
-  "type",
   "group",
   "tags",
   "keywords"
@@ -392,6 +441,13 @@ function getAliasedField(row, field) {
   return "";
 }
 
+function getExplicitCategoryField(row) {
+  for (const header of ["category", "group"]) {
+    if (row[header] !== undefined && cleanString(row[header]) !== "") return cleanString(row[header]);
+  }
+  return "";
+}
+
 function getDirectNameField(row) {
   for (const header of ["name", "part", "title", "item", "partname", "product"]) {
     if (row[header] !== undefined && cleanString(row[header]) !== "") return cleanString(row[header]);
@@ -426,7 +482,7 @@ function csvToInventory(csvText, options = {}) {
       });
 
       const name = inferInventoryName(record, index);
-      const category = getAliasedField(record, "category") || options.category || "Team Inventory";
+      const category = getExplicitCategoryField(record) || options.category || getAliasedField(record, "category") || "Team Inventory";
       const link = getAliasedField(record, "vendorUrl");
       const notes = [getAliasedField(record, "notes"), link && !cleanUrl(link) ? `Link: ${link}` : ""]
         .filter(Boolean)
@@ -526,6 +582,103 @@ function parseTeamSheetTabLine(line) {
   return { name: left, gid: right, url: "" };
 }
 
+function decodeHtml(value) {
+  return cleanString(value)
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function decodeJsString(value) {
+  return decodeHtml(value)
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\"/g, '"')
+    .replace(/\\\//g, "/")
+    .replace(/\\\\/g, "\\");
+}
+
+function addDiscoveredTab(tabs, name, gid) {
+  const cleanName = decodeJsString(name).replace(/<[^>]*>/g, "").trim();
+  const cleanGid = cleanString(gid);
+  if (!cleanGid || !/^\d+$/.test(cleanGid)) return;
+  if (!cleanName || /^gid$/i.test(cleanName)) return;
+  if (tabs.some((tab) => tab.gid === cleanGid)) return;
+  tabs.push({ name: cleanName, gid: cleanGid, url: "" });
+}
+
+function extractGoogleSheetTabs(html) {
+  const text = decodeJsString(html).replace(/\\u003d/g, "=").replace(/\\u0026/g, "&");
+  const tabs = [];
+  const patterns = [
+    { regex: /<a[^>]+gid=(\d+)[^>]*>([^<]+)<\/a>/gi, gidIndex: 1, nameIndex: 2 },
+    { regex: /\{"gid":(\d+),"name":"((?:\\.|[^"])*)"/g, gidIndex: 1, nameIndex: 2 },
+    { regex: /\{"name":"((?:\\.|[^"])*)","gid":(\d+)/g, gidIndex: 2, nameIndex: 1 },
+    { regex: /"sheetId":(\d+),"title":"((?:\\.|[^"])*)"/g, gidIndex: 1, nameIndex: 2 },
+    { regex: /"title":"((?:\\.|[^"])*)","index":\d+,"sheetId":(\d+)/g, gidIndex: 2, nameIndex: 1 },
+    { regex: /\[21350203,"\[\d+,0,"(\d+)",\[\{"1":\[\[0,0,"([^"]+)"/g, gidIndex: 1, nameIndex: 2 }
+  ];
+
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.regex.exec(text))) {
+      addDiscoveredTab(tabs, match[pattern.nameIndex], match[pattern.gidIndex]);
+    }
+  }
+
+  return tabs;
+}
+
+async function fetchTextIfOk(url, headers = {}) {
+  const response = await fetch(url, { headers });
+  if (!response.ok) return "";
+  return response.text();
+}
+
+async function discoverGoogleSheetTabs(sheetUrl) {
+  const sheetId = googleSheetIdFromUrl(sheetUrl);
+  if (!sheetId) return [];
+
+  const baseUrl = `https://docs.google.com/spreadsheets/d/${sheetId}`;
+  const urls = [
+    cleanString(sheetUrl),
+    `${baseUrl}/edit`,
+    `${baseUrl}/pubhtml`,
+    `${baseUrl}/htmlview`
+  ].filter(Boolean);
+
+  for (const url of [...new Set(urls)]) {
+    try {
+      const html = await fetchTextIfOk(url, { Accept: "text/html,*/*" });
+      const tabs = extractGoogleSheetTabs(html);
+      if (tabs.length) return tabs;
+    } catch {
+      // Try the next discovery URL before falling back to the gid in the pasted link.
+    }
+  }
+
+  return [];
+}
+
+async function resolveTeamSheetTabs(input, sheetUrl) {
+  const hasExplicitTabs = Array.isArray(input) ? input.length > 0 : Boolean(cleanString(input));
+  if (hasExplicitTabs) {
+    const explicitTabs = parseTeamSheetTabs(input, sheetUrl);
+    if (explicitTabs.length) return explicitTabs;
+  }
+
+  if (!googleSheetIdFromUrl(sheetUrl)) {
+    return [{ name: "CSV", gid: "", url: sheetUrl }];
+  }
+
+  const discoveredTabs = await discoverGoogleSheetTabs(sheetUrl);
+  if (discoveredTabs.length) return discoveredTabs;
+
+  const gid = gidFromUrl(sheetUrl);
+  return [{ name: "Team Inventory", gid: gid || "0", url: "" }];
+}
+
 async function fetchCsvText(url) {
   const response = await fetch(url, { headers: { Accept: "text/csv,text/plain,*/*" } });
   if (!response.ok) {
@@ -621,7 +774,8 @@ function transformFrcDesignLibrary(libraryPayload) {
 
     for (const elementId of elementOrder) {
       const element = elements[elementId];
-      if (!element || element.isVisible === false) continue;
+      if (!element) continue;
+      if (element.isVisible === false && /^go to\b/i.test(cleanString(element.name))) continue;
 
       const pathObj = element.path || {};
       const instanceType = canonicalInstanceType(pathObj.instanceType);
@@ -639,17 +793,23 @@ function transformFrcDesignLibrary(libraryPayload) {
             stock: 0,
             minimumStock: 0,
             vendor,
-            vendorUrl: vendorUrl(vendor),
+            vendorUrl: vendorSearchUrl(vendor, { name: element.name }),
             categoryThumbnailUrl: documentThumbnailUrl,
             thumbnailUrl: firstThumbnail(thumbnailUrls),
             thumbnailUrls,
-            tags: [element.elementType, ...(Array.isArray(element.vendors) ? element.vendors : [])].filter(Boolean),
+            tags: [
+              element.elementType,
+              element.configurationId ? "configured" : "",
+              element.isVisible === false ? "hidden" : "",
+              ...(Array.isArray(element.vendors) ? element.vendors : [])
+            ].filter(Boolean),
             onshapeDocumentId: pathObj.documentId || element.documentId,
             onshapeVersionId: instanceType === "v" ? pathObj.instanceId : "",
             onshapeWorkspaceId: instanceType === "w" ? pathObj.instanceId : "",
             onshapeInstanceType: instanceType,
             onshapeElementId: pathObj.elementId || element.id,
             onshapeMicroversionId: instanceType === "m" ? pathObj.instanceId : element.microversionId,
+            onshapeConfiguration: cleanString(element.configuration || element.configurationString),
             onshapeIsAssembly: element.elementType === "ASSEMBLY",
             onshapeWholePartStudio: element.elementType === "PARTSTUDIO",
             sourceLibrary: "FRCDesignLib",
@@ -662,6 +822,123 @@ function transformFrcDesignLibrary(libraryPayload) {
   }
 
   return parts;
+}
+
+const CATEGORY_ALIASES = [
+  { category: "Bearings & Bushings", terms: ["bearing", "bearings", "bushing", "bushings", "roundbearing", "flangedbearing", "flangedbushing", "xcontact", "xcontactbearing"] },
+  { category: "Fasteners", terms: ["fastener", "fasteners", "bolt", "bolts", "nut", "nuts", "screw", "screws", "washer", "washers"] },
+  { category: "Gears", terms: ["gear", "gears"] },
+  { category: "Pulleys & Belt Accessories", terms: ["pulley", "pulleys", "belt", "belts"] },
+  { category: "Sprockets & Chain Accessories", terms: ["sprocket", "sprockets", "chain", "chains"] },
+  { category: "Wheels", terms: ["wheel", "wheels", "flexwheel", "tractionwheel"] },
+  { category: "Gearboxes", terms: ["gearbox", "gearboxes"] },
+  { category: "Spacers & Standoffs", terms: ["spacer", "spacers", "standoff", "standoffs"] },
+  { category: "Shaft & Bearing Accessories", terms: ["shaftaccessory", "shaftaccessories", "bearingaccessory", "bearingaccessories", "shaftcollar", "collar"] },
+  { category: "Control System", terms: ["control", "roborio", "radio", "battery", "pdh", "pdp", "vrm", "pcm"] },
+  { category: "Motors & Servos", terms: ["motor", "motors", "servo", "servos", "falcon", "kraken", "neo", "cim", "bag"] },
+  { category: "Pneumatics", terms: ["pneumatic", "pneumatics", "solenoid", "cylinder", "compressor", "regulator"] },
+  { category: "Sensors", terms: ["sensor", "sensors", "encoder", "gyro", "limelight", "camera"] },
+  { category: "Structure", terms: ["structure", "plate", "gusset", "bracket"] },
+  { category: "Extrusions & Shafts", terms: ["extrusion", "extrusions", "shaft", "shafts", "tube", "tubing", "maxtube", "maxspline"] },
+  { category: "Swerve", terms: ["swerve", "mk4", "mk4i"] },
+  { category: "Linear Mechanism Components", terms: ["linear", "elevator", "telescope", "telescoping"] },
+  { category: "Bumper Mounting", terms: ["bumper", "bumpers"] },
+  { category: "KrayonCAD", terms: ["krayoncad", "krayon"] }
+];
+
+function catalogCategories(catalogParts) {
+  return [...new Set(catalogParts.map((part) => cleanString(part.category)).filter(Boolean))];
+}
+
+function categoryFromAlias(value, catalogParts) {
+  const normalized = normalizedKey(value);
+  if (!normalized) return "";
+
+  const exact = catalogCategories(catalogParts).find((category) => normalizedKey(category) === normalized);
+  if (exact) return exact;
+
+  const match = CATEGORY_ALIASES.find((entry) => entry.terms.some((term) => normalized.includes(normalizedKey(term))));
+  if (!match) return "";
+
+  return catalogCategories(catalogParts).find((category) => category === match.category) || match.category;
+}
+
+function searchableTokens(value) {
+  return cleanString(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length > 2 && !["and", "the", "with", "for", "part", "team"].includes(token));
+}
+
+function catalogMatchScore(teamPart, catalogPart) {
+  const teamName = normalizedKey(teamPart.name);
+  const catalogName = normalizedKey(catalogPart.name);
+  let score = 0;
+
+  if (teamName && catalogName && (teamName === catalogName || teamName.includes(catalogName) || catalogName.includes(teamName))) score += 8;
+  if (teamPart.partNumber && catalogPart.partNumber && normalizedKey(teamPart.partNumber) === normalizedKey(catalogPart.partNumber)) score += 10;
+  if (teamPart.sku && catalogPart.sku && normalizedKey(teamPart.sku) === normalizedKey(catalogPart.sku)) score += 10;
+
+  const teamCategory = categoryFromAlias(teamPart.category, [catalogPart]);
+  if (teamCategory && teamCategory === catalogPart.category) score += 3;
+
+  const teamTokens = new Set(searchableTokens(`${teamPart.category} ${teamPart.name} ${teamPart.notes}`));
+  const catalogTokens = new Set(searchableTokens(`${catalogPart.category} ${catalogPart.name} ${catalogPart.tags?.join(" ")}`));
+  for (const token of teamTokens) {
+    if (catalogTokens.has(token)) score += 1;
+  }
+
+  return score;
+}
+
+function bestCatalogMatch(teamPart, catalogParts) {
+  let best = null;
+  let bestScore = 0;
+
+  for (const catalogPart of catalogParts) {
+    if (catalogPart.sourceLibrary && catalogPart.sourceLibrary !== "FRCDesignLib") continue;
+    const score = catalogMatchScore(teamPart, catalogPart);
+    if (score > bestScore) {
+      best = catalogPart;
+      bestScore = score;
+    }
+  }
+
+  return bestScore >= 4 ? best : null;
+}
+
+function enrichTeamInventoryWithCatalog(catalogParts, inventory) {
+  if (!catalogParts.length) return inventory;
+
+  return inventory.map((part) => {
+    const match = bestCatalogMatch(part, catalogParts);
+    const aliasedCategory = categoryFromAlias(part.category, catalogParts);
+    const category = match?.category || aliasedCategory || part.category;
+
+    return {
+      ...part,
+      category,
+      subcategory: part.subcategory || match?.subcategory || "",
+      vendor: part.vendor || match?.vendor || "",
+      vendorUrl: bestPurchaseUrl({ ...match, ...part, category, vendor: part.vendor || match?.vendor || "" }),
+      categoryThumbnailUrl: part.categoryThumbnailUrl || match?.categoryThumbnailUrl || "",
+      thumbnailUrl: part.thumbnailUrl || match?.thumbnailUrl || "",
+      thumbnailUrls: Object.keys(part.thumbnailUrls || {}).length ? part.thumbnailUrls : match?.thumbnailUrls || part.thumbnailUrls,
+      onshapeDocumentId: part.onshapeDocumentId || match?.onshapeDocumentId || "",
+      onshapeVersionId: part.onshapeVersionId || match?.onshapeVersionId || "",
+      onshapeMicroversionId: part.onshapeMicroversionId || match?.onshapeMicroversionId || "",
+      onshapeWorkspaceId: part.onshapeWorkspaceId || match?.onshapeWorkspaceId || "",
+      onshapeInstanceType: part.onshapeInstanceType || match?.onshapeInstanceType || "",
+      onshapeElementId: part.onshapeElementId || match?.onshapeElementId || "",
+      onshapePartId: part.onshapePartId || match?.onshapePartId || "",
+      onshapeConfiguration: part.onshapeConfiguration || match?.onshapeConfiguration || "",
+      onshapeIsAssembly: part.onshapeIsAssembly || Boolean(match?.onshapeIsAssembly),
+      onshapeWholePartStudio: part.onshapeWholePartStudio || Boolean(match?.onshapeWholePartStudio),
+      tags: [...new Set([...(part.tags || []), match?.name || "", match?.category || ""].filter(Boolean))],
+      sourceDocumentName: match?.sourceDocumentName || part.sourceDocumentName
+    };
+  });
 }
 
 async function readCatalogFile() {
@@ -712,7 +989,7 @@ function refreshOrdersFromInventory(state) {
         partNumber: part.partNumber,
         sku: part.sku,
         vendor: part.vendor,
-        vendorUrl: part.vendorUrl
+        vendorUrl: bestPurchaseUrl(part)
       };
     })
     .filter((order) => order.needed > 0);
@@ -744,7 +1021,7 @@ function upsertOrder(state, part, delta = 1, reason = "out_of_stock") {
   order.partNumber = part.partNumber;
   order.sku = part.sku;
   order.vendor = part.vendor;
-  order.vendorUrl = part.vendorUrl;
+  order.vendorUrl = bestPurchaseUrl(part);
   order.needed = Math.max(0, Math.floor(toNumber(order.needed, 0) + delta));
   order.reason = reason || order.reason;
   order.lastUsedAt = now;
@@ -772,7 +1049,12 @@ function recordUsage(state, part, data) {
 function publicState(state) {
   return {
     ...state,
-    inventory: state.inventory.map((part) => ({ ...part, onshapeFeatureJson: part.onshapeFeatureJson ? "[configured]" : "" }))
+    inventory: state.inventory.map((part) => ({
+      ...part,
+      vendorUrl: bestPurchaseUrl(part),
+      onshapeFeatureJson: part.onshapeFeatureJson ? "[configured]" : ""
+    })),
+    orders: state.orders.map((order) => ({ ...order, vendorUrl: bestPurchaseUrl(order) }))
   };
 }
 
@@ -1073,10 +1355,18 @@ async function handleApi(req, res, pathname) {
 
     const state = await readState();
     const mode = cleanString(body.mode) || "overlay";
+    const normalizedIncoming = body.inventory.map((row, index) => {
+      const part = normalizePart(row, index);
+      return { ...part, sourceLibrary: part.sourceLibrary || cleanString(body.sourceName) || "CSV Import" };
+    });
+    const incomingInventory = enrichTeamInventoryWithCatalog(
+      state.inventory.filter((part) => part.sourceLibrary === "FRCDesignLib"),
+      normalizedIncoming
+    );
     state.inventory =
       mode === "replace" || state.inventory.length === 0
-        ? body.inventory.map(normalizePart)
-        : overlayInventory(state.inventory, body.inventory);
+        ? incomingInventory
+        : overlayInventory(state.inventory, incomingInventory);
     state.settings = {
       ...state.settings,
       sourceName: cleanString(body.sourceName),
@@ -1202,11 +1492,7 @@ async function handleApi(req, res, pathname) {
       return;
     }
 
-    const tabs = parseTeamSheetTabs(body.tabs || process.env.TEAM_SHEET_TABS, sheetUrl);
-    if (!tabs.length) {
-      sendError(res, 400, "Could not find a tab gid. Paste a sheet URL with gid=... or add tab lines like Wheels=1070467390.");
-      return;
-    }
+    const tabs = await resolveTeamSheetTabs(body.tabs || process.env.TEAM_SHEET_TABS, sheetUrl);
 
     const syncedTabs = [];
     const inventory = [];
@@ -1232,7 +1518,8 @@ async function handleApi(req, res, pathname) {
                 : part
             );
 
-    state.inventory = overlayInventory(baseInventory, inventory);
+    const catalogParts = baseInventory.filter((part) => part.sourceLibrary === "FRCDesignLib");
+    state.inventory = overlayInventory(baseInventory, enrichTeamInventoryWithCatalog(catalogParts, inventory));
     state.settings = {
       ...state.settings,
       sourceName: "Team inventory sheet",
@@ -1277,11 +1564,14 @@ async function handleApi(req, res, pathname) {
       return;
     }
 
+    const tracksStock = !isStockExempt(part);
     const stockBefore = Math.max(0, Math.floor(toNumber(part.stock, 0)));
     const insertResult = await insertIntoOnshape(part, body.targetType, body.targetContext);
     let order = null;
 
-    if (stockBefore > 0) {
+    if (!tracksStock) {
+      part.stock = stockBefore;
+    } else if (stockBefore > 0) {
       part.stock = stockBefore - 1;
     } else {
       order = upsertOrder(state, part, 1, "out_of_stock_insert");
@@ -1291,6 +1581,7 @@ async function handleApi(req, res, pathname) {
       action: "insert",
       stockBefore,
       stockAfter: part.stock,
+      tracksStock,
       targetType: insertResult.targetType,
       dryRun: Boolean(insertResult.dryRun),
       result: insertResult.dryRun ? "reserved" : "inserted",
