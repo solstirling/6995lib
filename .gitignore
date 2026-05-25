@@ -1,0 +1,8 @@
+node_modules/
+frontend/dist/
+.DS_Store
+.env
+data/state.json
+data/state.json.tmp
+data/frcdesignlib-catalog.json
+*.log

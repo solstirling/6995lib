@@ -1,0 +1,7 @@
+id,name,category,subcategory,stock,minimumStock,vendor,vendorUrl,partNumber,sku,description,thumbnailUrl,onshapeDocumentId,onshapeVersionId,onshapeElementId,onshapePartId,onshapeConfiguration,onshapeIsAssembly,onshapeWholePartStudio,tags
+bearing-1-2-hex,1/2 in Hex Bearing,Bearings & Bushings,Hex bearings,42,8,WestCoast Products,https://wcproducts.com/,WCP-0114,WCP-0114,Flanged 1/2 in hex bearing,,,,,,,,bearing;hex
+bolt-10-32-1-2,10-32 x 1/2 Button Head Bolt,Fasteners,10-32 bolts,120,40,McMaster-Carr,https://www.mcmaster.com/,,"",Common button-head screw,,,,,,,,fastener;bolt
+falcon-500,Falcon 500 Motor,Motors,Brushless motors,0,2,VEX Robotics,https://www.vexrobotics.com/,217-6515,217-6515,Brushless FRC motor,,,,,,,,motor;electrical
+max-swerve-module,MAXSwerve Module,Gearboxes,Swerve,3,4,REV Robotics,https://www.revrobotics.com/,REV-21-3005,REV-21-3005,Complete swerve module assembly,,,,,,,true,false,swerve;module
+colson-4x1-2,4 in x 1.5 in Colson Wheel,Wheels,Traction wheels,8,4,VEX Robotics,https://www.vexrobotics.com/,217-2888,217-2888,Common drivetrain wheel,,,,,,,,wheel;drivetrain
+spacer-1-2-round,1/2 in Round Spacer,Spacers & Standoffs,Round spacers,0,20,AndyMark,https://www.andymark.com/,am-3948,am-3948,Aluminum spacer used in assemblies,,,,,,,,spacer

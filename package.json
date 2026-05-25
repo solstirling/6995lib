@@ -1,0 +1,33 @@
+{
+  "name": "6995lib",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Team 6995 inventory-aware Onshape parts library based on FRCDesignApp.",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "build": "vite build --config frontend/vite.config.ts",
+    "dev": "npm run build && node server.js",
+    "serve": "node server.js",
+    "start": "npm run build && node server.js",
+    "typecheck": "tsc --noEmit -p frontend/tsconfig.json"
+  },
+  "dependencies": {
+    "@blueprintjs/core": "^6.0.0",
+    "@blueprintjs/icons": "^6.0.0",
+    "@vitejs/plugin-react": "^6.0.1",
+    "sass": "^1.69.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.10",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "@types/react": "^18.2.43",
+    "@types/react-dom": "^18.2.17"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
