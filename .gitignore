@@ -1,8 +1,6 @@
-node_modules/
-frontend/dist/
-.DS_Store
+node_modules
 .env
-data/state.json
-data/state.json.tmp
-data/frcdesignlib-catalog.json
-*.log
+dist
+frontend/dist
+.vite
+.DS_Store
