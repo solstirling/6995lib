@@ -24,6 +24,8 @@ const DEFAULT_STATE = {
     teamSheetUrl: "",
     teamSheetTabs: [],
     teamSheetUpdatedAt: null,
+    orderSheetTab: "Need To Order",
+    orderSheetUpdatedAt: null,
     updatedAt: null
   }
 };
@@ -332,6 +334,8 @@ const INVENTORY_FIELD_ALIASES = {
   sku: ["sku", "vendorsku", "vendorpart", "vendorpartnumber", "productid", "partid"],
   partNumber: ["partnumber", "partno", "teamnumber", "number", "model", "productnumber"],
   description: ["description", "desc"],
+  configurationGroup: ["configurationgroup", "libraryitem", "frcdesignlibitem", "baseitem", "basepart", "configuredpart", "partfamily", "itemtype"],
+  variantName: ["variant", "option", "dimensions", "size", "configurationoption", "configoption"],
   stock: ["stock", "qty", "quantity", "onhand", "count", "inventory"],
   unit: ["unit", "units"],
   minimumStock: ["minimumstock", "minstock", "reorderpoint", "minimum", "min"],
@@ -384,6 +388,18 @@ const GENERIC_NAME_SKIP_HEADERS = new Set([
   "comments",
   "category",
   "group",
+  "configurationgroup",
+  "libraryitem",
+  "frcdesignlibitem",
+  "baseitem",
+  "basepart",
+  "configuredpart",
+  "partfamily",
+  "itemtype",
+  "variant",
+  "option",
+  "dimensions",
+  "size",
   "tags",
   "keywords"
 ]);
@@ -459,6 +475,11 @@ function inferInventoryName(row, index) {
   const explicitName = getDirectNameField(row);
   if (explicitName) return explicitName;
 
+  const configurationGroup = getAliasedField(row, "configurationGroup");
+  const variantName = getAliasedField(row, "variantName");
+  if (configurationGroup && variantName) return `${configurationGroup} - ${variantName}`;
+  if (variantName) return variantName;
+
   const descriptiveCells = Object.entries(row)
     .filter(([header, value]) => cleanString(value) && !GENERIC_NAME_SKIP_HEADERS.has(header))
     .map(([, value]) => cleanString(value))
@@ -484,6 +505,8 @@ function csvToInventory(csvText, options = {}) {
       const name = inferInventoryName(record, index);
       const category = getExplicitCategoryField(record) || options.category || getAliasedField(record, "category") || "Team Inventory";
       const link = getAliasedField(record, "vendorUrl");
+      const configurationGroup = getAliasedField(record, "configurationGroup");
+      const variantName = getAliasedField(record, "variantName");
       const notes = [getAliasedField(record, "notes"), link && !cleanUrl(link) ? `Link: ${link}` : ""]
         .filter(Boolean)
         .join(" | ");
@@ -504,7 +527,7 @@ function csvToInventory(csvText, options = {}) {
           vendorUrl: link,
           notes,
           thumbnailUrl: getAliasedField(record, "thumbnailUrl"),
-          tags: [options.category, getAliasedField(record, "tags")].filter(Boolean).join(";"),
+          tags: [options.category, configurationGroup, getAliasedField(record, "tags")].filter(Boolean).join(";"),
           onshapeDocumentId: getAliasedField(record, "onshapeDocumentId"),
           onshapeVersionId: getAliasedField(record, "onshapeVersionId"),
           onshapeMicroversionId: getAliasedField(record, "onshapeMicroversionId"),
@@ -512,7 +535,7 @@ function csvToInventory(csvText, options = {}) {
           onshapeInstanceType: getAliasedField(record, "onshapeInstanceType"),
           onshapeElementId: getAliasedField(record, "onshapeElementId"),
           onshapePartId: getAliasedField(record, "onshapePartId"),
-          onshapeConfiguration: getAliasedField(record, "onshapeConfiguration"),
+          onshapeConfiguration: getAliasedField(record, "onshapeConfiguration") || variantName,
           onshapeIsAssembly: getAliasedField(record, "onshapeIsAssembly"),
           onshapeWholePartStudio: getAliasedField(record, "onshapeWholePartStudio"),
           onshapeFeatureJson: getAliasedField(record, "onshapeFeatureJson"),
@@ -687,6 +710,184 @@ async function fetchCsvText(url) {
     });
   }
   return response.text();
+}
+
+let googleTokenCache = null;
+
+function googlePrivateKey() {
+  return cleanString(process.env.GOOGLE_PRIVATE_KEY).replace(/\\n/g, "\n");
+}
+
+function hasGoogleSheetsAuth() {
+  return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && googlePrivateKey());
+}
+
+function orderSheetId(state) {
+  return (
+    cleanString(process.env.ORDER_SHEET_ID) ||
+    googleSheetIdFromUrl(process.env.ORDER_SHEET_URL) ||
+    googleSheetIdFromUrl(state.settings?.teamSheetUrl) ||
+    googleSheetIdFromUrl(state.settings?.sheetUrl)
+  );
+}
+
+function orderSheetTab(state) {
+  return cleanString(process.env.ORDER_SHEET_TAB || state.settings?.orderSheetTab) || "Need To Order";
+}
+
+function googleSheetRange(tabName, range) {
+  return `'${String(tabName).replace(/'/g, "''")}'!${range}`;
+}
+
+function encodePathSegment(value) {
+  return encodeURIComponent(value).replace(/%2F/g, "/");
+}
+
+function base64UrlJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString("base64url");
+}
+
+async function googleSheetsAccessToken() {
+  if (!hasGoogleSheetsAuth()) {
+    throw Object.assign(new Error("Google Sheets service account credentials are not configured."), { statusCode: 400 });
+  }
+
+  if (googleTokenCache && googleTokenCache.expiresAt > Date.now() + 60_000) {
+    return googleTokenCache.token;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = [
+    base64UrlJson({ alg: "RS256", typ: "JWT" }),
+    base64UrlJson({
+      iss: cleanString(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL),
+      scope: "https://www.googleapis.com/auth/spreadsheets",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600
+    })
+  ].join(".");
+  const signature = crypto.createSign("RSA-SHA256").update(unsigned).sign(googlePrivateKey()).toString("base64url");
+  const assertion = `${unsigned}.${signature}`;
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion
+    }).toString()
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    throw Object.assign(new Error("Google Sheets authorization failed."), { statusCode: response.status || 502, details: data });
+  }
+
+  googleTokenCache = {
+    token: data.access_token,
+    expiresAt: Date.now() + Math.max(60, Number(data.expires_in || 3600) - 30) * 1000
+  };
+  return googleTokenCache.token;
+}
+
+async function googleSheetsRequest(sheetId, method, apiPath, body = undefined) {
+  const token = await googleSheetsAccessToken();
+  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}${apiPath}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(`Google Sheets API returned ${response.status}.`), {
+      statusCode: response.status,
+      details: data
+    });
+  }
+  return data;
+}
+
+async function ensureGoogleSheetTab(sheetId, tabName) {
+  const metadata = await googleSheetsRequest(sheetId, "GET", "?fields=sheets.properties.title", undefined);
+  const titles = (metadata.sheets || []).map((sheet) => sheet.properties?.title).filter(Boolean);
+  if (titles.includes(tabName)) return;
+
+  await googleSheetsRequest(sheetId, "POST", ":batchUpdate", {
+    requests: [{ addSheet: { properties: { title: tabName } } }]
+  });
+}
+
+function sheetFormulaString(value) {
+  return String(value || "").replace(/"/g, '""');
+}
+
+function orderRowsForSheet(state) {
+  const headers = ["Name", "Needed", "Vendor", "Purchase Link", "Part Number", "SKU", "Category", "Reason", "Last Used", "Part ID"];
+  const rows = [...state.orders]
+    .sort((a, b) => `${a.category} ${a.name}`.localeCompare(`${b.category} ${b.name}`, undefined, { numeric: true, sensitivity: "base" }))
+    .map((order) => [
+      order.name,
+      Number(order.needed || 0),
+      order.vendor,
+      order.vendorUrl ? `=HYPERLINK("${sheetFormulaString(order.vendorUrl)}","Open")` : "",
+      order.partNumber,
+      order.sku,
+      order.category,
+      order.reason,
+      order.lastUsedAt,
+      order.partId
+    ]);
+  return [headers, ...rows];
+}
+
+async function syncOrdersToGoogleSheet(state) {
+  const sheetId = orderSheetId(state);
+  const tabName = orderSheetTab(state);
+
+  if (!sheetId) {
+    return { ok: false, skipped: true, reason: "No order sheet is configured." };
+  }
+
+  if (!hasGoogleSheetsAuth()) {
+    return { ok: false, skipped: true, reason: "Google Sheets service account credentials are not configured." };
+  }
+
+  await ensureGoogleSheetTab(sheetId, tabName);
+  const range = googleSheetRange(tabName, "A:J");
+  await googleSheetsRequest(sheetId, "POST", `/values/${encodePathSegment(range)}:clear`, {});
+  await googleSheetsRequest(
+    sheetId,
+    "PUT",
+    `/values/${encodePathSegment(googleSheetRange(tabName, "A1"))}?valueInputOption=USER_ENTERED`,
+    {
+      range: googleSheetRange(tabName, "A1"),
+      majorDimension: "ROWS",
+      values: orderRowsForSheet(state)
+    }
+  );
+
+  state.settings = {
+    ...state.settings,
+    orderSheetTab: tabName,
+    orderSheetUpdatedAt: new Date().toISOString()
+  };
+
+  return { ok: true, sheetId, tabName, count: state.orders.length, updatedAt: state.settings.orderSheetUpdatedAt };
+}
+
+async function writeStateAndSyncOrders(state) {
+  let orderSheet = { ok: false, skipped: true, reason: "Google Sheet sync not requested." };
+  try {
+    orderSheet = await syncOrdersToGoogleSheet(state);
+  } catch (error) {
+    console.error("Order sheet sync failed:", error);
+    orderSheet = { ok: false, error: error.message || "Order sheet sync failed.", details: error.details };
+  }
+  await writeState(state);
+  return orderSheet;
 }
 
 const VENDOR_HOME_URLS = {
@@ -1155,13 +1356,13 @@ async function onshapeRequest(context, method, apiPath, body) {
       headers: redirectedHeaders,
       body: body ? JSON.stringify(body) : undefined
     });
-    return readOnshapeResponse(redirected);
+    return readOnshapeResponse(redirected, { method, path: apiPath, body });
   }
 
-  return readOnshapeResponse(response);
+  return readOnshapeResponse(response, { method, path: apiPath, body });
 }
 
-async function readOnshapeResponse(response) {
+async function readOnshapeResponse(response, request = undefined) {
   const text = await response.text();
   let data = text;
   try {
@@ -1173,7 +1374,7 @@ async function readOnshapeResponse(response) {
   if (!response.ok) {
     const error = new Error(`Onshape API returned ${response.status}.`);
     error.statusCode = response.status;
-    error.details = data;
+    error.details = { response: data, request };
     throw error;
   }
 
@@ -1245,43 +1446,65 @@ function sourceNamespace(part) {
 function derivedFeaturePayload(part) {
   const namespace = sourceNamespace(part);
   if (!namespace || part.onshapeIsAssembly) return null;
-
-  return {
-    feature: {
-      btType: "BTMFeature-134",
-      name: escapeFeatureName(part.name),
-      featureType: "importDerived",
-      parameters: [
+  const partStudioParameter = {
+    btType: "BTMParameterReferencePartStudio-3302",
+    partQuery: {
+      btType: "BTMParameterQueryList-148",
+      queries: [
         {
-          btType: "BTMParameterReferencePartStudio-3302",
-          partQuery: {
-            btType: "BTMParameterQueryList-148",
-            queries: [
-              {
-                btType: "BTMIndividualQuery-138",
-                queryString:
-                  "query=qUnion(qAllModifiableSolidBodies(), qAllModifiableSolidBodies()->qOwnedByBody(EntityType.BODY)->qBodyType(BodyType.MATE_CONNECTOR), qAllModifiableSolidBodies()->qCompositePartsContaining());"
-              }
-            ],
-            parameterId: "partQuery"
-          },
-          namespace,
-          parameterId: "partStudio"
-        },
-        {
-          btType: "BTMParameterEnum-145",
-          enumName: "DerivedPlacementType",
-          value: "AT_ORIGIN",
-          parameterId: "placement"
-        },
-        {
-          btType: "BTMParameterBoolean-144",
-          value: false,
-          parameterId: "includeMateConnectors"
+          btType: "BTMIndividualQuery-138",
+          queryString:
+            "query=qUnion(qAllModifiableSolidBodies(), qAllModifiableSolidBodies()->qOwnedByBody(EntityType.BODY)->qBodyType(BodyType.MATE_CONNECTOR), qAllModifiableSolidBodies()->qCompositePartsContaining());"
         }
-      ]
-    }
+      ],
+      parameterId: "partQuery"
+    },
+    namespace,
+    parameterId: "partStudio"
   };
+
+  if (part.onshapeConfiguration) {
+    partStudioParameter.configuration = part.onshapeConfiguration;
+  }
+
+  return featureDefinitionCall({
+    btType: "BTMFeature-134",
+    name: escapeFeatureName(part.name),
+    featureType: "importDerived",
+    parameters: [
+      partStudioParameter,
+      {
+        btType: "BTMParameterEnum-145",
+        enumName: "DerivedPlacementType",
+        value: "AT_ORIGIN",
+        parameterId: "placement"
+      },
+      {
+        btType: "BTMParameterBoolean-144",
+        value: false,
+        parameterId: "includeMateConnectors"
+      }
+    ]
+  });
+}
+
+function featureDefinitionCall(feature) {
+  return {
+    btType: "BTFeatureDefinitionCall-1406",
+    feature
+  };
+}
+
+function normalizeFeatureCall(parsed) {
+  if (parsed && parsed.btType === "BTFeatureDefinitionCall-1406" && parsed.feature) {
+    return parsed;
+  }
+
+  if (parsed && parsed.feature) {
+    return featureDefinitionCall(parsed.feature);
+  }
+
+  return featureDefinitionCall(parsed);
 }
 
 function featurePayloadForPart(part) {
@@ -1292,7 +1515,7 @@ function featurePayloadForPart(part) {
     } catch (error) {
       throw Object.assign(new Error("onshapeFeatureJson is not valid JSON."), { statusCode: 400 });
     }
-    return parsed.feature ? parsed : { feature: parsed };
+    return normalizeFeatureCall(parsed);
   }
 
   return derivedFeaturePayload(part);
@@ -1376,8 +1599,8 @@ async function handleApi(req, res, pathname) {
 
     refreshOrdersFromInventory(state);
 
-    await writeState(state);
-    sendJson(res, 200, { ok: true, state: publicState(state) });
+    const orderSheet = await writeStateAndSyncOrders(state);
+    sendJson(res, 200, { ok: true, state: publicState(state), orderSheet });
     return;
   }
 
@@ -1531,11 +1754,12 @@ async function handleApi(req, res, pathname) {
     };
 
     refreshOrdersFromInventory(state);
-    await writeState(state);
+    const orderSheet = await writeStateAndSyncOrders(state);
     sendJson(res, 200, {
       ok: true,
       count: inventory.length,
       tabs: syncedTabs,
+      orderSheet,
       state: publicState(state)
     });
     return;
@@ -1588,8 +1812,8 @@ async function handleApi(req, res, pathname) {
       reason: insertResult.reason || ""
     });
 
-    await writeState(state);
-    sendJson(res, 200, { ok: true, state: publicState(state), insert: insertResult, order });
+    const orderSheet = await writeStateAndSyncOrders(state);
+    sendJson(res, 200, { ok: true, state: publicState(state), insert: insertResult, order, orderSheet });
     return;
   }
 
@@ -1634,8 +1858,18 @@ async function handleApi(req, res, pathname) {
     }
 
     upsertOrder(state, part, Math.floor(toNumber(body.delta, 1)), cleanString(body.reason) || "manual");
-    await writeState(state);
-    sendJson(res, 200, { ok: true, state: publicState(state) });
+    const orderSheet = await writeStateAndSyncOrders(state);
+    sendJson(res, 200, { ok: true, state: publicState(state), orderSheet });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/orders/sync") {
+    const state = await readState();
+    const orderSheet = await syncOrdersToGoogleSheet(state);
+    if (orderSheet.ok) {
+      await writeState(state);
+    }
+    sendJson(res, 200, { ok: true, orderSheet, state: publicState(state) });
     return;
   }
 
@@ -1643,8 +1877,8 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const state = await readState();
     state.orders = state.orders.filter((order) => order.partId !== cleanString(body.partId));
-    await writeState(state);
-    sendJson(res, 200, { ok: true, state: publicState(state) });
+    const orderSheet = await writeStateAndSyncOrders(state);
+    sendJson(res, 200, { ok: true, state: publicState(state), orderSheet });
     return;
   }
 

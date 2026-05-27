@@ -10,7 +10,8 @@ It behaves like a team-local FRCDesignLib-style inserter:
 - Parts with `stock = 0` render faded grey.
 - In-stock inserts subtract 1 from the shared counter.
 - Out-of-stock inserts add the part to `Need To Order` with the vendor link from the CSV.
-- Order list can be adjusted, resolved, or exported as CSV.
+- Configured FRCDesignLib items are grouped into one card with vendor and option menus.
+- Order list can be adjusted, resolved, and pushed to a live Google Sheet tab.
 
 ## Run Locally
 
@@ -40,7 +41,7 @@ The FRCDesignApp GitHub repo contains the app code. The live catalog data and im
 
 The user-facing settings dialog only needs the team Google Sheet link and CSV upload. Catalog sync remains an API/server concern so the side panel stays simple.
 
-The catalog import stores every official part with its thumbnail, source Onshape IDs, category, vendor, and default stock `0`. Your team CSV or Google Sheet is then overlaid onto that catalog, matching rows by `id`, `partNumber`, `sku`, or `name`, so the sheet only needs to list parts your team owns.
+The catalog import stores every official part with its thumbnail, source Onshape IDs, category, vendor, and default stock `0`. Your team CSV or Google Sheet is then overlaid onto that catalog, matching rows by `id`, `partNumber`, `sku`, or `name`, so the sheet only needs to list parts your team owns. If a row includes a `Library Item` such as `Flanged Radial Bearing`, 6995Lib groups that row under the matching FRCDesignLib configured item and shows it in the option menu.
 
 The same API is available directly:
 
@@ -62,7 +63,7 @@ npm run dev
 
 All users must open the same hosted 6995Lib server URL for stock counts to be shared. If one person runs a local server and another person runs a different local server, they will have different inventory state. For season use, deploy the same app to one persistent host such as Railway.
 
-The settings dialog has a **Team Google Sheet** sync path. Paste the sheet URL and press Sync; the server discovers public tabs automatically, reads each tab as CSV, overlays counts onto the FRCDesignLib catalog, and stores the shared result in `data/state.json`. It accepts flexible tab headers such as `Count`, `Vendor`, `Link`, and descriptive columns like `Wheel Type`, `OD`, `BORE`, and `DUROMETER`.
+The settings dialog has a **Team Google Sheet** sync path. Paste the sheet URL and press Sync; the server discovers public tabs automatically, reads each tab as CSV, overlays counts onto the FRCDesignLib catalog, and stores the shared result in `data/state.json`. It accepts flexible tab headers such as `Count`, `Vendor`, `Link`, `Library Item`, `Option`, and descriptive columns like `Wheel Type`, `OD`, `BORE`, and `DUROMETER`.
 
 Direct API sync example:
 
@@ -72,25 +73,42 @@ curl -s -X POST http://127.0.0.1:3000/api/team-sheet/sync \
   --data '{"url":"https://docs.google.com/spreadsheets/d/1mo9tM3eOdrzmg7zfGKR338vVqsFaYFnu5NnLvCsaI0M/edit?gid=1070467390#gid=1070467390"}'
 ```
 
-Sheet sync is read-only. Inserts decrement the shared server state immediately. To write decrements back into Google Sheets too, add a small Google Apps Script or service-account writeback later.
+Inventory sheet sync is read-only. Inserts decrement the shared server state immediately. The `Need To Order` list can be written back to a `Need To Order` tab in the same Google Sheet when Google Sheets API credentials are configured.
 
 ## CSV / Google Sheets Format
 
 Start with [public/sample-inventory.csv](/Users/solstirling/Documents/6995Lib/public/sample-inventory.csv).
 
-Useful columns:
+Best columns for inventory day:
 
 ```csv
-id,name,category,subcategory,stock,minimumStock,vendor,vendorUrl,partNumber,sku,description,thumbnailUrl,onshapeDocumentId,onshapeVersionId,onshapeElementId,onshapePartId,onshapeConfiguration,onshapeIsAssembly,onshapeWholePartStudio,tags
+category,libraryItem,option,stock,minimumStock,vendor,partNumber,sku,vendorUrl,onshapeConfiguration,notes
 ```
 
-When using the full catalog, the most important team inventory columns are usually:
+Use one row per real purchasable/configurable variant. Put the FRCDesignLib category in `category` and the base configured item name in `libraryItem`. Examples:
 
 ```csv
-id,name,partNumber,sku,stock,minimumStock,vendorUrl,notes
+category,libraryItem,option,stock,vendor,partNumber,vendorUrl
+Bearings & Bushings,Flanged Radial Bearing,"1/2 in Rounded Hex ID x 1.125 in OD x 0.313 in WD",18,West Coast Products,WCP-0784,https://wcproducts.com/...
+Wheels,Flex Wheel,4 in OD x 2 in WD x 60A,12,AndyMark,am-5173,https://www.andymark.com/...
 ```
 
-For Google Sheets, use **File -> Share -> Publish to web**, publish the sheet as CSV, then paste that URL in the import dialog.
+Good tab names are the FRCDesignLib categories: `Bearings & Bushings`, `Fasteners`, `Gears`, `Pulleys & Belt Accessories`, `Sprockets & Chain Accessories`, `Wheels`, `Gearboxes`, `Spacers & Standoffs`, `Shaft & Bearing Accessories`, `Motors & Servos`, `Control System`, `Pneumatics`, `Sensors`, `Structure`, `Extrusions & Shafts`, `Swerve`, `Linear Mechanism Components`, `Bumper Mounting`, and `KrayonCAD`.
+
+For Google Sheets, use **Share -> General access -> Anyone with the link can view** or **File -> Share -> Publish to web**. Paste the normal sheet URL in the import dialog; 6995Lib discovers all tabs.
+
+## Live Need To Order Google Sheet
+
+6995Lib writes the order list to a `Need To Order` tab using a Google service account. Set these on Railway:
+
+```bash
+GOOGLE_SERVICE_ACCOUNT_EMAIL="6995lib-orders@YOUR_PROJECT.iam.gserviceaccount.com"
+GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+ORDER_SHEET_ID="1mo9tM3eOdrzmg7zfGKR338vVqsFaYFnu5NnLvCsaI0M"
+ORDER_SHEET_TAB="Need To Order"
+```
+
+Then share the inventory Google Sheet with the service-account email as **Editor**. The app will create or update the `Need To Order` tab whenever the order list changes, and the dialog also has an **Update Google Sheet** button.
 
 ## Onshape Insert Setup
 
@@ -116,6 +134,8 @@ Assembly insertion is implemented through Onshape's `createInstance` API. Each C
 - `onshapePartId`, unless inserting a whole Part Studio or assembly
 
 Part Studio insertion derives source Part Studios using the same Derived feature structure as FRCDesignApp when the catalog row includes a source microversion. You can still override it with an `onshapeFeatureJson` column containing a custom Feature API payload.
+
+For configured parts, put the encoded Onshape configuration string in the `onshapeConfiguration` column when you know it. If that column is blank, the row still appears in the menus and tracks stock, but CAD derive/insert uses the source model's default configuration.
 
 ## Onshape Extension URL
 

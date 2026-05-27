@@ -98,6 +98,8 @@ interface ServerState {
     teamSheetUrl: string;
     teamSheetTabs: { name: string; gid: string; count: number }[];
     teamSheetUpdatedAt: string | null;
+    orderSheetTab: string;
+    orderSheetUpdatedAt: string | null;
     updatedAt: string | null;
   };
 }
@@ -120,6 +122,19 @@ interface CategoryStats {
   thumbnailUrl: string;
 }
 
+interface PartGroup {
+  id: string;
+  name: string;
+  category: string;
+  parts: InventoryPart[];
+  thumbnailPart: InventoryPart;
+  vendors: string[];
+  stock: number;
+  out: number;
+  tracked: boolean;
+  variantCount: number;
+}
+
 const toaster = await OverlayToaster.create({
   maxToasts: 3,
   position: "bottom"
@@ -136,6 +151,8 @@ const defaultState: ServerState = {
     teamSheetUrl: "",
     teamSheetTabs: [],
     teamSheetUpdatedAt: null,
+    orderSheetTab: "Need To Order",
+    orderSheetUpdatedAt: null,
     updatedAt: null
   }
 };
@@ -148,6 +165,8 @@ const fieldAliases: Record<string, string[]> = {
   sku: ["sku", "vendorsku", "vendorpart", "vendorpartnumber"],
   partNumber: ["partnumber", "partno", "teamnumber", "number"],
   description: ["description", "desc"],
+  configurationGroup: ["configurationgroup", "libraryitem", "frcdesignlibitem", "baseitem", "basepart", "configuredpart", "partfamily", "itemtype"],
+  variantName: ["variant", "option", "dimensions", "size", "configurationoption", "configoption"],
   stock: ["stock", "qty", "quantity", "onhand", "count", "inventory"],
   unit: ["unit", "units"],
   minimumStock: ["minimumstock", "minstock", "reorderpoint", "minimum", "min"],
@@ -176,7 +195,7 @@ function App() {
   const [showVendorFilters, setShowVendorFilters] = useState(false);
   const [vendorFilters, setVendorFilters] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | undefined>();
-  const [selectedPart, setSelectedPart] = useState<InventoryPart | undefined>();
+  const [selectedGroup, setSelectedGroup] = useState<PartGroup | undefined>();
   const [targetType] = useState<TargetType>(getDefaultTargetType());
   const [importOpen, setImportOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
@@ -191,9 +210,9 @@ function App() {
     [state.inventory]
   );
 
-  const filteredParts = useMemo(() => {
+  const filteredGroups = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return state.inventory
+    const parts = state.inventory
       .filter((part) => {
         if (selectedCategory && part.category !== selectedCategory) return false;
         if (vendorFilters.length && !vendorFilters.includes(part.vendor)) return false;
@@ -214,6 +233,7 @@ function App() {
           .includes(query);
       })
       .sort(comparePartAvailability);
+    return groupInventoryParts(parts);
   }, [state.inventory, searchQuery, selectedCategory, vendorFilters]);
 
   useEffect(() => {
@@ -266,8 +286,8 @@ function App() {
         >
           {searchQuery || selectedCategory ? (
             <ElementList
-              parts={filteredParts}
-              onOpen={setSelectedPart}
+              groups={filteredGroups}
+              onOpen={setSelectedGroup}
             />
           ) : (
             <CategoryList
@@ -295,10 +315,10 @@ function App() {
       </main>
 
       <InsertDialog
-        part={selectedPart}
+        group={selectedGroup}
         targetType={targetType}
         context={context}
-        onClose={() => setSelectedPart(undefined)}
+        onClose={() => setSelectedGroup(undefined)}
         onState={setState}
       />
 
@@ -482,19 +502,19 @@ function CategoryList(props: {
 }
 
 function ElementList(props: {
-  parts: InventoryPart[];
-  onOpen: (part: InventoryPart) => void;
+  groups: PartGroup[];
+  onOpen: (group: PartGroup) => void;
 }) {
-  if (!props.parts.length) {
+  if (!props.groups.length) {
     return <ZeroState title="No matching parts" />;
   }
 
   return (
     <>
-      {props.parts.map((part) => (
+      {props.groups.map((group) => (
         <ElementCard
-          key={part.id}
-          part={part}
+          key={group.id}
+          group={group}
           onOpen={props.onOpen}
         />
       ))}
@@ -503,25 +523,24 @@ function ElementList(props: {
 }
 
 function ElementCard(props: {
-  part: InventoryPart;
-  onOpen: (part: InventoryPart) => void;
+  group: PartGroup;
+  onOpen: (group: PartGroup) => void;
 }) {
-  const stockTracked = isStockTracked(props.part);
-  const isOut = stockTracked && props.part.stock <= 0;
+  const isOut = props.group.tracked && props.group.stock <= 0;
 
   return (
     <Card
       className={`item-card element-card ${isOut ? "out-of-stock" : ""}`}
       interactive
-      onClick={() => props.onOpen(props.part)}
+      onClick={() => props.onOpen(props.group)}
     >
       <CardTitle
-        title={props.part.name}
-        subtitle={[props.part.subcategory, props.part.vendor].filter(Boolean).join(" | ")}
-        icon={<PartThumb part={props.part} />}
+        title={props.group.name}
+        subtitle={groupSubtitle(props.group)}
+        icon={<PartThumb part={props.group.thumbnailPart} />}
       />
       <div className="item-card-right-content">
-        <StockTag part={props.part} />
+        <GroupStockTag group={props.group} />
         <Button
           icon="more"
           aria-label="More actions"
@@ -580,6 +599,25 @@ function StockTag({ part }: { part: InventoryPart }) {
   );
 }
 
+function GroupStockTag({ group }: { group: PartGroup }) {
+  if (!group.tracked) {
+    return <Tag minimal>untracked</Tag>;
+  }
+
+  return (
+    <Tag intent={group.stock > 0 ? Intent.SUCCESS : Intent.DANGER} minimal={group.stock > 0}>
+      {group.stock} in stock
+    </Tag>
+  );
+}
+
+function groupSubtitle(group: PartGroup) {
+  const vendorText = group.vendors.slice(0, 3).join(", ");
+  const moreText = group.vendors.length > 3 ? ` +${group.vendors.length - 3}` : "";
+  const variantText = group.variantCount > 1 ? `${group.variantCount} options` : group.parts[0]?.subcategory;
+  return [variantText, vendorText ? `${vendorText}${moreText}` : ""].filter(Boolean).join(" | ");
+}
+
 function ZeroState(props: { title: string; actionText?: string }) {
   return (
     <div className="inline-app-error-state">
@@ -590,7 +628,7 @@ function ZeroState(props: { title: string; actionText?: string }) {
 }
 
 function InsertDialog(props: {
-  part?: InventoryPart;
+  group?: PartGroup;
   targetType: TargetType;
   context: OnshapeContext;
   onClose: () => void;
@@ -598,8 +636,20 @@ function InsertDialog(props: {
 }) {
   const [fasten, setFasten] = useState(false);
   const [isPending, setIsPending] = useState(false);
-  const part = props.part;
-  if (!part) return null;
+  const [selectedVendor, setSelectedVendor] = useState("");
+  const [selectedPartId, setSelectedPartId] = useState("");
+  const group = props.group;
+  const parts = group?.parts ?? [];
+  const vendorOptions = [...new Set(parts.map((item) => item.vendor).filter(Boolean))].sort();
+  const vendorParts = selectedVendor ? parts.filter((item) => item.vendor === selectedVendor) : parts;
+  const part = vendorParts.find((item) => item.id === selectedPartId) ?? vendorParts[0] ?? parts[0];
+
+  useEffect(() => {
+    setSelectedVendor("");
+    setSelectedPartId("");
+  }, [group?.id]);
+
+  if (!group || !part) return null;
 
   const targetLabel = props.targetType === "assembly" ? "Insert" : "Derive";
   const stockTracked = isStockTracked(part);
@@ -632,13 +682,51 @@ function InsertDialog(props: {
   }
 
   return (
-    <Dialog isOpen title={part.name} onClose={props.onClose} className="insert-menu">
+    <Dialog isOpen title={group.name} onClose={props.onClose} className="insert-menu">
       <Card className="preview-image-card">
         <div className="preview-center">
           <PartThumb part={part} />
         </div>
       </Card>
       <DialogBody>
+        {(vendorOptions.length > 1 || parts.length > 1) && (
+          <div className="configuration-controls">
+            {vendorOptions.length > 1 && (
+              <FormGroup label="Vendor">
+                <select
+                  className="bp6-input config-select"
+                  value={selectedVendor}
+                  onChange={(event) => {
+                    setSelectedVendor(event.currentTarget.value);
+                    setSelectedPartId("");
+                  }}
+                >
+                  <option value="">Any vendor</option>
+                  {vendorOptions.map((vendor) => (
+                    <option key={vendor} value={vendor}>
+                      {vendor}
+                    </option>
+                  ))}
+                </select>
+              </FormGroup>
+            )}
+            {parts.length > 1 && (
+              <FormGroup label={configurationLabel(group.category)}>
+                <select
+                  className="bp6-input config-select"
+                  value={part.id}
+                  onChange={(event) => setSelectedPartId(event.currentTarget.value)}
+                >
+                  {vendorParts.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {partOptionLabel(option, group.name)}
+                    </option>
+                  ))}
+                </select>
+              </FormGroup>
+            )}
+          </div>
+        )}
         <div className="insert-detail-grid">
           <span className={Classes.TEXT_MUTED}>Category</span>
           <span>{part.category}</span>
@@ -791,6 +879,8 @@ function OrdersDialog(props: {
   onClose: () => void;
   onState: (state: ServerState) => void;
 }) {
+  const [isSyncing, setIsSyncing] = useState(false);
+
   async function updateOrder(partId: string, delta: number) {
     const response = await apiPost<{ state: ServerState }>("/api/order", { partId, delta, reason: "manual" });
     props.onState(response.state);
@@ -799,6 +889,23 @@ function OrdersDialog(props: {
   async function resolveOrder(partId: string) {
     const response = await apiPost<{ state: ServerState }>("/api/order/resolve", { partId });
     props.onState(response.state);
+  }
+
+  async function syncOrderSheet() {
+    setIsSyncing(true);
+    try {
+      const response = await apiPost<{ state: ServerState; orderSheet: { ok?: boolean; skipped?: boolean; reason?: string; count?: number } }>("/api/orders/sync", {});
+      props.onState(response.state);
+      if (response.orderSheet.ok) {
+        showToast(`Updated Google Sheet with ${response.orderSheet.count || 0} order rows.`, Intent.SUCCESS);
+      } else {
+        showToast(response.orderSheet.reason || "Google Sheet sync is not configured.", Intent.WARNING);
+      }
+    } catch (error) {
+      showError(error);
+    } finally {
+      setIsSyncing(false);
+    }
   }
 
   return (
@@ -831,7 +938,7 @@ function OrdersDialog(props: {
           <ZeroState title="Nothing to order" />
         )}
       </DialogBody>
-      <DialogFooter actions={<Button text="Export CSV" icon="export" onClick={() => exportOrders(props.orders)} />} />
+      <DialogFooter actions={<Button text="Update Google Sheet" icon="cloud-upload" loading={isSyncing} onClick={syncOrderSheet} />} />
     </Dialog>
   );
 }
@@ -855,6 +962,118 @@ function OrderSummary(props: { orders: OrderItem[]; onOpen: () => void }) {
       ))}
     </>
   );
+}
+
+function groupInventoryParts(parts: InventoryPart[]): PartGroup[] {
+  const baseNames = configuredBaseNamesByCategory(parts);
+  const groups = new Map<string, { name: string; category: string; parts: InventoryPart[] }>();
+
+  for (const part of parts) {
+    const category = part.category || "Uncategorized";
+    const name = configurationGroupName(part, baseNames);
+    const key = `${category}::${normalizeForMatch(name) || normalizeForMatch(part.id)}`;
+    const current = groups.get(key) ?? { name, category, parts: [] };
+    current.parts.push(part);
+    groups.set(key, current);
+  }
+
+  return [...groups.values()]
+    .map((group) => {
+      const sortedParts = [...group.parts].sort(comparePartAvailability);
+      const nonShellParts = sortedParts.filter((part) => !isCatalogConfigurationShell(part));
+      const selectableParts = nonShellParts.length ? nonShellParts : sortedParts;
+      const trackedParts = selectableParts.filter(isStockTracked);
+      const stock = trackedParts.reduce((total, part) => total + Number(part.stock || 0), 0);
+      const thumbnailPart = sortedParts.find((part) => part.thumbnailUrl) ?? selectableParts[0] ?? sortedParts[0];
+
+      return {
+        id: `${group.category}:${group.name}`,
+        name: group.name,
+        category: group.category,
+        parts: selectableParts,
+        thumbnailPart,
+        vendors: [...new Set(selectableParts.map((part) => part.vendor).filter(Boolean))].sort(),
+        stock,
+        out: trackedParts.filter((part) => Number(part.stock || 0) <= 0).length,
+        tracked: trackedParts.length > 0,
+        variantCount: selectableParts.length
+      };
+    })
+    .sort(compareGroupAvailability);
+}
+
+function configuredBaseNamesByCategory(parts: InventoryPart[]) {
+  const names = new Map<string, string[]>();
+  for (const part of parts) {
+    if (!isConfiguredCatalogPart(part)) continue;
+    const category = part.category || "Uncategorized";
+    const current = names.get(category) ?? [];
+    current.push(part.name);
+    names.set(category, current);
+  }
+
+  for (const [category, categoryNames] of names) {
+    names.set(category, [...new Set(categoryNames)].sort((a, b) => b.length - a.length));
+  }
+
+  return names;
+}
+
+function configurationGroupName(part: InventoryPart, baseNames: Map<string, string[]>) {
+  if (isConfiguredCatalogPart(part)) return part.name;
+
+  const categoryNames = baseNames.get(part.category || "Uncategorized") ?? [];
+  const nameMatch = categoryNames.find((name) => normalizeForMatch(part.name).startsWith(normalizeForMatch(name)));
+  if (nameMatch) return nameMatch;
+
+  const tags = part.tags || [];
+  const tagMatch = categoryNames.find((name) => tags.some((tag) => normalizeForMatch(tag) === normalizeForMatch(name)));
+  return tagMatch || part.name;
+}
+
+function isConfiguredCatalogPart(part: InventoryPart) {
+  return part.sourceLibrary === "FRCDesignLib" && (part.tags || []).some((tag) => normalizeForMatch(tag) === "configured");
+}
+
+function isCatalogConfigurationShell(part: InventoryPart) {
+  return isConfiguredCatalogPart(part) && !part.partNumber && !part.sku && Number(part.stock || 0) <= 0;
+}
+
+function normalizeForMatch(value: string) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function compareGroupAvailability(a: PartGroup, b: PartGroup) {
+  const rankDifference = groupAvailabilityRank(a) - groupAvailabilityRank(b);
+  if (rankDifference !== 0) return rankDifference;
+  return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+}
+
+function groupAvailabilityRank(group: PartGroup) {
+  if (!group.tracked) return 1;
+  return group.stock > 0 ? 0 : 2;
+}
+
+function configurationLabel(category: string) {
+  const text = category.toLowerCase();
+  if (text.includes("bearing") || text.includes("bushing")) return "Dimensions";
+  if (text.includes("gear") || text.includes("pulley") || text.includes("sprocket")) return "Size";
+  if (text.includes("wheel")) return "Wheel";
+  if (text.includes("fastener") || text.includes("spacer") || text.includes("shaft")) return "Size";
+  if (text.includes("motor") || text.includes("servo") || text.includes("control")) return "Model";
+  return "Configuration";
+}
+
+function partOptionLabel(part: InventoryPart, groupName: string) {
+  const basePattern = new RegExp(`^${escapeRegExp(groupName)}\\s*[-:|]?\\s*`, "i");
+  const name = part.name.replace(basePattern, "").trim();
+  const label = name || part.onshapeConfiguration || part.partNumber || part.sku || "Default";
+  const stock = isStockTracked(part) ? ` (${Number(part.stock || 0)} in stock)` : "";
+  return `${label}${stock}`;
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function categoryStats(parts: InventoryPart[]): CategoryStats[] {
@@ -894,7 +1113,12 @@ function comparePartAvailability(a: InventoryPart, b: InventoryPart) {
 
 function getDefaultTargetType(): TargetType {
   const params = new URLSearchParams(window.location.search);
-  return params.get("elementType") === "PARTSTUDIO" ? "partstudio" : "assembly";
+  return normalizeElementType(params.get("elementType"));
+}
+
+function normalizeElementType(value: string | null): TargetType {
+  const normalized = String(value || "").replace(/[^a-z]/gi, "").toLowerCase();
+  return normalized === "partstudio" ? "partstudio" : "assembly";
 }
 
 function parseOnshapeContext(): OnshapeContext {
@@ -948,9 +1172,38 @@ async function apiPost<T>(path: string, body: object): Promise<T> {
 async function handleApiResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) {
-    throw new Error(data.error || `Request failed with ${response.status}`);
+    const message = [data.error || `Request failed with ${response.status}`, apiDetailMessage(data.details)]
+      .filter(Boolean)
+      .join(": ");
+    throw new Error(message);
   }
   return data;
+}
+
+function apiDetailMessage(details: unknown) {
+  if (!details) return "";
+  if (typeof details === "string") return details;
+
+  if (typeof details === "object") {
+    const response = "response" in details ? (details as { response?: unknown }).response : details;
+    if (typeof response === "string") return response;
+    if (response && typeof response === "object") {
+      const message = (response as { message?: unknown; error?: unknown; moreInfo?: unknown }).message;
+      if (typeof message === "string") return message;
+      const error = (response as { error?: unknown }).error;
+      if (typeof error === "string") return error;
+      const moreInfo = (response as { moreInfo?: unknown }).moreInfo;
+      if (Array.isArray(moreInfo) && moreInfo.length) return moreInfo.map(String).join(" ");
+    }
+
+    try {
+      return JSON.stringify(response);
+    } catch {
+      return "";
+    }
+  }
+
+  return "";
 }
 
 function csvToInventory(csvText: string): Partial<InventoryPart>[] {
@@ -978,6 +1231,8 @@ function normalizeCsvPart(row: Record<string, string>, index: number): Partial<I
     return "";
   };
 
+  const configurationGroup = get("configurationGroup");
+  const variantName = get("variantName");
   const name = getDirectCsvName(row) || inferCsvName(row, index);
   const partNumber = get("partNumber");
   const sku = get("sku");
@@ -997,7 +1252,12 @@ function normalizeCsvPart(row: Record<string, string>, index: number): Partial<I
     vendorUrl: get("vendorUrl"),
     categoryThumbnailUrl: get("categoryThumbnailUrl"),
     thumbnailUrl: get("thumbnailUrl"),
-    tags: get("tags").split(/[;,]/).map((tag) => tag.trim()).filter(Boolean),
+    tags: [configurationGroup, get("tags")]
+      .filter(Boolean)
+      .join(";")
+      .split(/[;,]/)
+      .map((tag) => tag.trim())
+      .filter(Boolean),
     onshapeDocumentId: get("onshapeDocumentId"),
     onshapeVersionId: get("onshapeVersionId"),
     onshapeMicroversionId: get("onshapeMicroversionId"),
@@ -1005,7 +1265,7 @@ function normalizeCsvPart(row: Record<string, string>, index: number): Partial<I
     onshapeInstanceType: get("onshapeInstanceType"),
     onshapeElementId: get("onshapeElementId"),
     onshapePartId: get("onshapePartId"),
-    onshapeConfiguration: get("onshapeConfiguration"),
+    onshapeConfiguration: get("onshapeConfiguration") || variantName,
     onshapeIsAssembly: ["1", "true", "yes"].includes(get("onshapeIsAssembly").toLowerCase()),
     onshapeWholePartStudio: ["1", "true", "yes"].includes(get("onshapeWholePartStudio").toLowerCase()),
     onshapeFeatureJson: get("onshapeFeatureJson")
@@ -1040,11 +1300,28 @@ const genericNameSkipHeaders = new Set([
   "comments",
   "category",
   "group",
+  "configurationgroup",
+  "libraryitem",
+  "frcdesignlibitem",
+  "baseitem",
+  "basepart",
+  "configuredpart",
+  "partfamily",
+  "itemtype",
+  "variant",
+  "option",
+  "dimensions",
+  "size",
   "tags",
   "keywords"
 ]);
 
 function inferCsvName(row: Record<string, string>, index: number) {
+  const configurationGroup = getCsvAliasedValue(row, "configurationGroup");
+  const variantName = getCsvAliasedValue(row, "variantName");
+  if (configurationGroup && variantName) return `${configurationGroup} - ${variantName}`;
+  if (variantName) return variantName;
+
   const parts = Object.entries(row)
     .filter(([header, value]) => value.trim() && !genericNameSkipHeaders.has(header))
     .map(([, value]) => value.trim())
@@ -1056,6 +1333,13 @@ function inferCsvName(row: Record<string, string>, index: number) {
 function getDirectCsvName(row: Record<string, string>) {
   for (const header of ["name", "part", "title", "item", "partname", "product"]) {
     if (row[header]?.trim()) return row[header].trim();
+  }
+  return "";
+}
+
+function getCsvAliasedValue(row: Record<string, string>, field: string) {
+  for (const alias of fieldAliases[field] || [field]) {
+    if (row[alias]?.trim()) return row[alias].trim();
   }
   return "";
 }
@@ -1114,38 +1398,6 @@ function slugify(value: string) {
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-function exportOrders(orders: OrderItem[]) {
-  if (!orders.length) {
-    showToast("Order list is empty.", Intent.WARNING);
-    return;
-  }
-  const headers = ["name", "needed", "vendor", "purchaseUrl", "partNumber", "sku", "category"];
-  const rows = [
-    headers,
-    ...orders.map((order) => [
-      order.name,
-      String(order.needed || ""),
-      order.vendor,
-      order.vendorUrl,
-      order.partNumber,
-      order.sku,
-      order.category
-    ])
-  ];
-  const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = "6995lib-order-list.csv";
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-function csvEscape(value: string) {
-  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
 function showToast(message: string, intent: Intent = Intent.PRIMARY) {
